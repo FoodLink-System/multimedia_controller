@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, ros2, master, develop ]
+  pull_request:
+    branches: [ main, ros2, master, develop ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container:
+      image: ros:noetic-ros-base-focal
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Install dependencies
+      run: |
+        apt-get update
+        apt-get install -y python3-pip python3-pytest catkin
+
+    - name: Install Python dependencies
+      run: |
+        if [ -f requirements.txt ]; then
+          pip3 install -r requirements.txt
+        fi
+
+    - name: Run tests
+      run: |
+        None
+
+    - name: Check code style
+      run: |
+        pip3 install flake8
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
