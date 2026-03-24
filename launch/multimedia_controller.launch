@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<launch>
+  <!-- Multimedia Controller Launch File -->
+  
+  <!-- Node configuration -->
+  <node name="multimedia_controller" pkg="multimedia_controller" 
+        type="multimedia_controller_node.py" output="screen">
+    
+    <!-- Preset directory -->
+    <param name="preset_directory" value="$(find multimedia_controller)/presets" />
+    
+    <!-- Status publishing rate (Hz) -->
+    <param name="status_publish_rate" value="10.0" />
+    
+    <!-- Synchronization timeout (seconds) -->
+    <param name="sync_timeout" value="5.0" />
+    
+    <!-- Retry configuration -->
+    <param name="retry_on_failure" value="true" />
+    <param name="max_retries" value="3" />
+    
+    <!-- Command queue configuration -->
+    <param name="enable_preemption" value="true" />
+    <param name="queue_size" value="5" />
+    
+    <!-- Default sync mode (0=ALL, 1=SEQUENTIAL, 2=AUDIO_FIRST, 3=BEST_EFFORT) -->
+    <param name="default_sync_mode" value="0" />
+    
+    <!-- Logging level (debug, info, warn, error) -->
+    <param name="log_level" value="info" />
+  </node>
+  
+</launch>
