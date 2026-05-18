@@ -96,6 +96,9 @@ class MultimediaController:
         # Thread safety
         self.lock = threading.Lock()
         
+        # Active timers (for cancellation on stop/pause)
+        self._active_timers = []
+        
         # Preset storage
         self.presets = {}
         self.load_presets_from_disk()
@@ -330,6 +333,26 @@ class MultimediaController:
         
         self.state = ControllerState.PLAYING
     
+    def _schedule_timer(self, delay, callback):
+        """Create and track a timer so it can be cancelled on stop/pause."""
+        if delay <= 0:
+            callback()
+            return
+        timer = threading.Timer(delay, callback)
+        timer.daemon = True
+        self._active_timers.append(timer)
+        timer.start()
+    
+    def _cancel_active_timers(self):
+        """Cancel all pending (not yet fired) timers and clear the list."""
+        still_running = []
+        for timer in self._active_timers:
+            if timer.is_alive():
+                timer.cancel()
+            else:
+                still_running.append(timer)
+        self._active_timers.clear()
+    
     def start_all_sync(self, cmd):
         """Start all systems together"""
         # Apply delays if specified
@@ -344,64 +367,64 @@ class MultimediaController:
         
         # Handle delayed starts
         if cmd.enable_display and cmd.display_delay > 0:
-            threading.Timer(cmd.display_delay, 
-                          lambda: self.send_display_command(cmd)).start()
+            self._schedule_timer(cmd.display_delay,
+                                 lambda: self.send_display_command(cmd))
         
         if cmd.enable_animation and cmd.animation_delay > 0:
-            threading.Timer(cmd.animation_delay,
-                          lambda: self.send_animation_command(cmd)).start()
+            self._schedule_timer(cmd.animation_delay,
+                                 lambda: self.send_animation_command(cmd))
         
         if cmd.enable_audio and cmd.audio_delay > 0:
-            threading.Timer(cmd.audio_delay,
-                          lambda: self.send_audio_command(cmd)).start()
+            self._schedule_timer(cmd.audio_delay,
+                                 lambda: self.send_audio_command(cmd))
     
     def start_sequential(self, cmd):
         """Start systems sequentially: display → animation → audio"""
         delay = 0.0
         
         if cmd.enable_display:
-            threading.Timer(delay + cmd.display_delay,
-                          lambda: self.send_display_command(cmd)).start()
+            self._schedule_timer(delay + cmd.display_delay,
+                                 lambda: self.send_display_command(cmd))
             delay += 0.5  # 500ms between starts
         
         if cmd.enable_animation:
-            threading.Timer(delay + cmd.animation_delay,
-                          lambda: self.send_animation_command(cmd)).start()
+            self._schedule_timer(delay + cmd.animation_delay,
+                                 lambda: self.send_animation_command(cmd))
             delay += 0.5
         
         if cmd.enable_audio:
-            threading.Timer(delay + cmd.audio_delay,
-                          lambda: self.send_audio_command(cmd)).start()
+            self._schedule_timer(delay + cmd.audio_delay,
+                                 lambda: self.send_audio_command(cmd))
     
     def start_audio_first(self, cmd):
         """Start audio first, then others together"""
         if cmd.enable_audio:
-            threading.Timer(cmd.audio_delay,
-                          lambda: self.send_audio_command(cmd)).start()
+            self._schedule_timer(cmd.audio_delay,
+                                 lambda: self.send_audio_command(cmd))
         
         delay = 0.3  # Small delay after audio starts
         
         if cmd.enable_display:
-            threading.Timer(delay + cmd.display_delay,
-                          lambda: self.send_display_command(cmd)).start()
+            self._schedule_timer(delay + cmd.display_delay,
+                                 lambda: self.send_display_command(cmd))
         
         if cmd.enable_animation:
-            threading.Timer(delay + cmd.animation_delay,
-                          lambda: self.send_animation_command(cmd)).start()
+            self._schedule_timer(delay + cmd.animation_delay,
+                                 lambda: self.send_animation_command(cmd))
     
     def start_best_effort(self, cmd):
         """Start all ASAP without waiting"""
         if cmd.enable_audio:
-            threading.Timer(cmd.audio_delay,
-                          lambda: self.send_audio_command(cmd)).start()
+            self._schedule_timer(cmd.audio_delay,
+                                 lambda: self.send_audio_command(cmd))
         
         if cmd.enable_animation:
-            threading.Timer(cmd.animation_delay,
-                          lambda: self.send_animation_command(cmd)).start()
+            self._schedule_timer(cmd.animation_delay,
+                                 lambda: self.send_animation_command(cmd))
         
         if cmd.enable_display:
-            threading.Timer(cmd.display_delay,
-                          lambda: self.send_display_command(cmd)).start()
+            self._schedule_timer(cmd.display_delay,
+                                 lambda: self.send_display_command(cmd))
     
     def send_audio_command(self, cmd):
         """Send audio command"""
@@ -440,6 +463,9 @@ class MultimediaController:
         rospy.loginfo("Stopping all multimedia systems")
         self.state = ControllerState.STOPPING
         
+        # Cancel any pending timers
+        self._cancel_active_timers()
+        
         # Send stop commands
         audio_cmd = AudioCommand()
         audio_cmd.command_type = AudioCommand.STOP
@@ -455,10 +481,19 @@ class MultimediaController:
         
         self.state = ControllerState.STOPPED
         self.current_preset = None
+        
+        # Process next queued command if any
+        if self.command_queue:
+            next_cmd = self.command_queue.popleft()
+            rospy.loginfo("Processing next queued command after stop")
+            self.process_command(next_cmd)
     
     def pause_all(self):
         """Pause all systems"""
         rospy.loginfo("Pausing all multimedia systems")
+        
+        # Cancel pending timers (they should not fire while paused)
+        self._cancel_active_timers()
         
         audio_cmd = AudioCommand()
         audio_cmd.command_type = AudioCommand.PAUSE
@@ -536,6 +571,14 @@ class MultimediaController:
                 
                 if self.total_duration > 0:
                     status.remaining_time = max(0, self.total_duration - elapsed)
+                    
+                    # Auto-stop: duration exceeded, process next queued command
+                    if (self.state == ControllerState.PLAYING
+                            and elapsed >= self.total_duration
+                            and self.current_command
+                            and self.current_command.auto_stop):
+                        rospy.loginfo("Auto-stop: duration exceeded")
+                        self.stop_all()
             
             self.status_pub.publish(status)
     
@@ -552,6 +595,9 @@ class MultimediaController:
         self.current_preset = req.preset_name
         
         if req.auto_play:
+            # NOTE: This acquires the lock, so if command_callback is currently
+            # processing a command (holding the lock), this service call will block
+            # until that processing completes. This is intentional for correctness.
             with self.lock:
                 self.load_and_play_preset(req.preset_name)
         
