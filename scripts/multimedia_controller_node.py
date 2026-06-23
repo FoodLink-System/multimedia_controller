@@ -8,7 +8,6 @@ Controls all three subsystems through a unified interface with preset support.
 Author: Nelsen Edbert Winata
 """
 
-import rospy
 import threading
 import time
 import yaml
@@ -16,22 +15,30 @@ import os
 from enum import IntEnum
 from collections import deque
 
-# Message imports
-from foodlink_msgs.msg import (
-    MultimediaCommand, MultimediaStatus, MultimediaPreset,
-    DisplayCommand, DisplayStatus
-)
-from deligo_msgs.msg import (
-    AudioCommand, AudioStatus,
-    AnimationCommand, AnimationStatus
-)
+# ROS imports with try/except for CI compatibility
+try:
+    import rospy
+    ROS_AVAILABLE = True
+except ImportError:
+    ROS_AVAILABLE = False
 
-# Service imports
-from foodlink_msgs.srv import (
-    LoadMultimediaPreset, LoadMultimediaPresetResponse,
-    GetMultimediaStatus, GetMultimediaStatusResponse,
-    RegisterMultimediaPreset, RegisterMultimediaPresetResponse
-)
+# Message imports
+if ROS_AVAILABLE:
+    from foodlink_msgs.msg import (
+        MultimediaCommand, MultimediaStatus, MultimediaPreset,
+        DisplayCommand, DisplayStatus
+    )
+    from deligo_msgs.msg import (
+        AudioCommand, AudioStatus,
+        AnimationCommand, AnimationStatus
+    )
+
+    # Service imports
+    from foodlink_msgs.srv import (
+        LoadMultimediaPreset, LoadMultimediaPresetResponse,
+        GetMultimediaStatus, GetMultimediaStatusResponse,
+        RegisterMultimediaPreset, RegisterMultimediaPresetResponse
+    )
 
 
 class ControllerState(IntEnum):
@@ -624,6 +631,10 @@ class MultimediaController:
 
 
 def main():
+    if not ROS_AVAILABLE:
+        print("Error: ROS (rospy) is not available. This script requires a ROS environment.")
+        return 1
+    
     try:
         controller = MultimediaController()
         controller.run()
@@ -633,7 +644,8 @@ def main():
         rospy.logerr("Fatal error: %s", str(e))
         import traceback
         traceback.print_exc()
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    exit(main())
