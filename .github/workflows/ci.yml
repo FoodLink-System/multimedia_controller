@@ -35,11 +35,11 @@ jobs:
 
     - name: Run tests
       run: |
-        pytest . -v
+        python3 -m pytest . -v
 
     - name: Check code style
       if: always()
       run: |
-        pip3 install flake8
-        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+        python3 -m pip install flake8
+        python3 -m flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        python3 -m flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
